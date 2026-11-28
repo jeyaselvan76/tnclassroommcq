@@ -101,6 +101,7 @@
             box-shadow: 0 2px 6px rgba(0, 0, 0, 0.05);
         }
         .google-signin-btn:hover { background: #f8fafc; }
+        .google-signin-btn:disabled { opacity: 0.6; cursor: not-allowed; }
         .alert-box-shell {
             margin-top: 1rem;
             padding: 1rem;
@@ -211,7 +212,7 @@
             <p id="auth-status-msg" class="text-xs font-bold text-gray-500 mb-6" style="font-size:0.8rem;color:#64748b;margin-bottom:1.25rem;">Verifying registration status...</p>
 
             <div id="login-actions" class="hidden space-y-4">
-                <button onclick="handleGoogleSignIn()" class="google-signin-btn w-full flex items-center justify-center gap-3 bg-white border-2 border-gray-200 text-gray-700 py-4 rounded-2xl font-black shadow-md hover:bg-gray-50 transition">
+                <button id="google-signin-btn" onclick="handleGoogleSignIn()" class="google-signin-btn w-full flex items-center justify-center gap-3 bg-white border-2 border-gray-200 text-gray-700 py-4 rounded-2xl font-black shadow-md hover:bg-gray-50 transition">
                     <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" width="20" height="20" style="width:20px;height:20px;flex-shrink:0;" class="w-5 h-5" alt="Google">
                     <span>SIGN IN WITH GOOGLE</span>
                 </button>
@@ -375,6 +376,7 @@
         let answers = [];
         let skipped = [];
         let authenticatedUser = null;
+        let signInInProgress = false;
 
         function renderSafeText(text) {
             if (!text) return "";
@@ -415,21 +417,43 @@
         });
 
         async function handleGoogleSignIn() {
+            if (signInInProgress) return;
+            signInInProgress = true;
+
+            const statusMsg = document.getElementById('auth-status-msg');
+            const signInBtn = document.getElementById('google-signin-btn');
+            if (statusMsg) statusMsg.innerText = "Opening Google Sign-In...";
+            if (signInBtn) signInBtn.disabled = true;
+
             const provider = new window.GoogleAuthProvider();
             provider.setCustomParameters({ prompt: 'select_account' });
+
             try {
                 await window.signInWithPopup(window.auth, provider);
             } catch (err) {
-                // Fallback to redirect flow if popup is blocked inside WhatsApp/Telegram in-app browser
-                if (err.code === 'auth/popup-blocked' || err.code === 'auth/operation-not-supported-in-this-environment' || isInAppBrowser()) {
+                // Ignore harmless duplicate-click or user-closed popup cancellations
+                if (err.code === 'auth/cancelled-popup-request' || err.code === 'auth/popup-closed-by-user') {
+                    if (statusMsg) statusMsg.innerText = "Please sign in with your registered Gmail account.";
+                    return;
+                }
+
+                // Automatically switch to full-page redirect inside WhatsApp/Telegram in-app browsers
+                if (
+                    err.code === 'auth/popup-blocked' ||
+                    err.code === 'auth/operation-not-supported-in-this-environment' ||
+                    isInAppBrowser()
+                ) {
                     try {
                         await window.signInWithRedirect(window.auth, provider);
                     } catch (redirectErr) {
                         alert("Please tap ⋮ (top right) and choose 'Open in Chrome' to sign in.");
                     }
-                } else if (err.code !== 'auth/popup-closed-by-user') {
+                } else {
                     alert("Google Sign-In failed: " + err.message);
                 }
+            } finally {
+                signInInProgress = false;
+                if (signInBtn) signInBtn.disabled = false;
             }
         }
 
