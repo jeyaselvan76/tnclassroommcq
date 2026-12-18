@@ -537,72 +537,103 @@
             return isProUser || !hasUserDoc;
         }
 
+       function withTimeout(promise, ms = 12000) {
+            return Promise.race([
+                promise,
+                new Promise((_, reject) =>
+                    setTimeout(() => reject(new Error("Request timed out")), ms)
+                )
+            ]);
+        }
+
         async function initSubscriberQuiz(user) {
             const qId = new URLSearchParams(window.location.search).get('id') || "CIVICS_CLASS8_T2";
+            const statusMsg = document.getElementById('auth-status-msg');
+            const alertBox = document.getElementById('registration-alert');
+            const alertText = document.getElementById('registration-alert-text');
+            const emailHint = document.getElementById('signed-in-email-hint');
 
             // Run 3-Layer Pro Verification Pipeline
             const isAllowed = await verifyProAccess(user);
             if (!isAllowed) {
-                document.getElementById('auth-status-msg').innerText = "Access Restricted";
-                document.getElementById('registration-alert-text').innerText = "Registration not active. Please register to access TNTET quizzes.";
-                document.getElementById('signed-in-email-hint').innerText = `Signed in as: ${user.email || ""}`;
-                document.getElementById('registration-alert').classList.remove('hidden');
+                statusMsg.innerText = "Access Restricted";
+                alertText.innerText = "Registration not active. Please register to access TNTET quizzes.";
+                emailHint.innerText = `Signed in as: ${user.email || ""}`;
+                alertBox.classList.remove('hidden');
                 return;
             }
 
-            document.getElementById('auth-status-msg').innerText = `Welcome, ${user.displayName || "Candidate"}! Loading assessment...`;
+            statusMsg.innerText = `Welcome, ${user.displayName || "Candidate"}! Loading assessment...`;
+            alertBox.classList.add('hidden');
 
-            // Local cache check to reduce reads to 0 on page reload
+            // Check local cache first (0 Firestore reads on reload / slow network)
             const cacheKey = `quiz_cache_${qId}`;
-            const cachedData = sessionStorage.getItem(cacheKey);
+            questions = [];
+            try {
+                const cachedData = localStorage.getItem(cacheKey) || sessionStorage.getItem(cacheKey);
+                if (cachedData) {
+                    const parsed = JSON.parse(cachedData);
+                    if (Array.isArray(parsed) && parsed.length > 0) {
+                        questions = parsed;
+                    }
+                }
+            } catch (_) {}
 
-            if (cachedData) {
-                questions = JSON.parse(cachedData);
-            } else {
+            // Fetch from Firestore if not cached
+            if (questions.length === 0) {
                 let attempts = 0;
-                let success = false;
+                const maxAttempts = 2;
 
-                while (attempts < 3 && !success) {
+                while (attempts < maxAttempts && questions.length === 0) {
+                    attempts++;
+                    statusMsg.innerText = attempts === 1
+                        ? `Welcome, ${user.displayName || "Candidate"}! Loading assessment...`
+                        : `Slow connection — retrying (${attempts}/${maxAttempts})...`;
+
                     try {
-                        attempts++;
-
-                        // 1. Try New Single-Document Model (1 Read)
+                        // 1. Try single-document model (1 read) with 12s timeout
                         const docRef = window.doc(window.db, "quizzes", qId);
-                        const docSnap = await window.getDoc(docRef);
+                        const docSnap = await withTimeout(window.getDoc(docRef), 12000);
 
-                        if (docSnap.exists() && docSnap.data().questions && docSnap.data().questions.length > 0) {
+                        if (docSnap.exists() && Array.isArray(docSnap.data().questions) && docSnap.data().questions.length > 0) {
                             questions = docSnap.data().questions;
-                            sessionStorage.setItem(cacheKey, JSON.stringify(questions));
-                            success = true;
                             break;
                         }
 
-                        // 2. Fallback to Old Subcollection Model
-                        const subColQuery = window.query(
-                            window.collection(window.db, "quizzes", qId, "questions"),
-                            window.orderBy("qno")
-                        );
-                        const subSnap = await window.getDocs(subColQuery);
+                        // 2. Fallback to subcollection model (no orderBy so missing qno never hides questions)
+                        const subColRef = window.collection(window.db, "quizzes", qId, "questions");
+                        const subSnap = await withTimeout(window.getDocs(subColRef), 15000);
 
                         if (!subSnap.empty) {
-                            questions = subSnap.docs.map(d => d.data());
-                            sessionStorage.setItem(cacheKey, JSON.stringify(questions));
-                            success = true;
+                            questions = subSnap.docs
+                                .map(d => d.data())
+                                .sort((a, b) => (Number(a.qno) || 0) - (Number(b.qno) || 0));
                             break;
                         }
-
-                        await new Promise(r => setTimeout(r, 1200));
                     } catch (e) {
-                        console.warn("Retrying fetch attempt...", e);
-                        await new Promise(r => setTimeout(r, 1200));
+                        console.warn(`Quiz fetch attempt ${attempts} failed:`, e);
+                        if (attempts < maxAttempts) {
+                            await new Promise(r => setTimeout(r, 1000));
+                        }
                     }
+                }
+
+                // Save to cache for instant future opens
+                if (questions.length > 0) {
+                    try {
+                        localStorage.setItem(cacheKey, JSON.stringify(questions));
+                    } catch (_) {}
                 }
             }
 
             document.getElementById('display-subject').innerText = qId.replace(/_/g, ' ');
 
             if (!questions || questions.length === 0) {
-                return alert("QUIZ NOT FOUND:\nCheck that your link parameters match your Sheet tab casing perfectly.");
+                statusMsg.innerText = "Could not load this assessment right now.";
+                alertText.innerHTML = `Connection timed out or quiz data not found for <strong>${qId}</strong>.<br>Check your internet connection and tap Retry.`;
+                emailHint.innerHTML = `<button onclick="location.reload()" class="switch-btn-shell" style="margin-top:0.5rem;">↻ Retry Loading Quiz</button>`;
+                alertBox.classList.remove('hidden');
+                return;
             }
 
             const candidateName = user.displayName || "Registered Candidate";
@@ -641,7 +672,6 @@
             document.getElementById('section-quiz').classList.remove('hidden');
             showQuestion();
         }
-
         function showQuestion() {
             const q = questions[currentIdx];
             document.getElementById('q-text').innerHTML = renderSafeText(q.question);
