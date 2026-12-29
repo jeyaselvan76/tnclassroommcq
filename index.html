@@ -200,6 +200,45 @@
         .pdf-compact-mode .correction-card .border {
             padding: 3px !important;
         }
+
+        @media print {
+    .top-subject-bar,
+    #section-quiz,
+    #section-preview,
+    #section-feedback,
+    #downloadBtn,
+    #section-success button,
+    .quiz-footer {
+        display: none !important;
+    }
+
+    html, body, #section-success, #pdf-content {
+        background: #ffffff !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        width: 100% !important;
+        min-height: auto !important;
+    }
+
+    #pdf-header-brand,
+    #pdf-footer-brand,
+    #pdf-watermark-main {
+        display: block !important;
+    }
+
+    #correction-list {
+        display: block !important;
+    }
+
+    .correction-card {
+        display: block !important;
+        break-inside: avoid !important;
+        page-break-inside: avoid !important;
+        margin-bottom: 12px !important;
+        padding: 12px !important;
+        box-shadow: none !important;
+    }
+}
     </style>
 </head>
 <body class="antialiased min-h-screen">
@@ -883,61 +922,50 @@
             }
         }
 
-        window.downloadCorrectionPDF = function() {
+       window.downloadCorrectionPDF = function() {
             const el = document.getElementById('pdf-content');
             const h = document.getElementById('pdf-header-brand');
             const f = document.getElementById('pdf-footer-brand');
             const w = document.getElementById('pdf-watermark-main');
             const dBtn = document.getElementById('downloadBtn');
 
-            const quizId = new URLSearchParams(window.location.search).get('id') || "QUIZ";
-
-            dBtn.disabled = true;
-            dBtn.innerText = "COMPRESSING & GENERATING REPORT...";
-
-            document.body.classList.add('pdf-compact-mode');
-
-            h.style.display = 'block'; f.style.display = 'block'; w.style.display = 'block';
-
-            const processPDF = () => {
-                const opt = {
-                    margin: [8, 4, 8, 4],
-                    filename: `${quizId}_Correction_Sheet.pdf`,
-                    image: { type: 'jpeg', quality: 0.95 },
-                    html2canvas: {
-                        scale: 1.2,
-                        useCORS: true,
-                        scrollY: 0,
-                        logging: false,
-                        removeContainer: true
-                    },
-                    jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
-                    pagebreak: { mode: ['avoid-all', 'css', 'legacy'] }
-                };
-
-                html2pdf().set(opt).from(el).save().then(() => {
-                    document.body.classList.remove('pdf-compact-mode');
-                    h.style.display = 'none'; f.style.display = 'none'; w.style.display = 'none';
-                    dBtn.disabled = false;
-                    dBtn.innerText = "📊 DOWNLOAD CORRECTION PDF";
-
-                    localStorage.removeItem('tnAnswers');
-                    localStorage.removeItem('tnSession');
-                }).catch(err => {
-                    document.body.classList.remove('pdf-compact-mode');
-                    h.style.display = 'none'; f.style.display = 'none'; w.style.display = 'none';
-                    dBtn.disabled = false;
-                    dBtn.innerText = "📊 DOWNLOAD CORRECTION PDF";
-                });
+            const setPrintBrands = (visible) => {
+                const displayVal = visible ? 'block' : 'none';
+                if (h) h.style.display = displayVal;
+                if (f) f.style.display = displayVal;
+                if (w) w.style.display = displayVal;
             };
 
-            if (window.MathJax && window.MathJax.typesetPromise) {
-                window.MathJax.typesetPromise([el]).then(() => {
-                    setTimeout(processPDF, 1000);
-                });
-            } else {
-                processPDF();
+            if (dBtn) {
+                dBtn.disabled = true;
+                dBtn.innerText = "OPENING PRINT / PDF...";
             }
+
+            setPrintBrands(true);
+
+            if (el && window.MathJax && typeof window.MathJax.typesetPromise === 'function') {
+                window.MathJax.typesetPromise([el]).catch(() => {});
+            }
+
+            const finishPrint = () => {
+                setPrintBrands(false);
+                if (dBtn) {
+                    dBtn.disabled = false;
+                    dBtn.innerText = "📊 DOWNLOAD CORRECTION PDF";
+                }
+            };
+
+            window.addEventListener('afterprint', finishPrint, { once: true });
+
+            try {
+                window.print();
+            } catch (err) {
+                console.error("Print failed:", err);
+                alert("Use Chrome menu (⋮) → Print → Save as PDF.");
+                finishPrint();
+            }
+
+            setTimeout(finishPrint, 2000);
         };
     </script>
 </body>
